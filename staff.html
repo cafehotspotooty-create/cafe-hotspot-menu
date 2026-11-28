@@ -11,6 +11,10 @@
 <section id="taxi" class="panel hidden"><div class="row"><h2>Unshared taxi requests</h2><button onclick="loadTaxi()">Refresh</button></div><p id="tmsg" class="muted"></p><div id="tlist"></div></section>
 <section id="purchase" class="panel hidden"><h2>Purchase tracker</h2><form id="purchaseform"><label>Date</label><input id="pdate" type="date" required><label>Vendor</label><input id="vendor" required><label>Category</label><input id="category" required><label>Amount (₹)</label><input id="amount" type="number" min=".01" step=".01" required><label>Notes</label><textarea id="notes"></textarea><label>Bill photo or PDF</label><input id="bill" type="file" accept="image/*,.pdf" required><button id="save">Upload bill & save</button><p id="pmsg" class="muted"></p></form></section></section></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>
+const SUPABASE_URL = "https://yxjfzhpjzlbkrhxrecuc.supabase.co";
+const SUPABASE_KEY = "sb_publishable_sqmiTtJKZT6V0ciDT8WVsg_NYfBWJ0Q";
+console.log("URL value:", JSON.stringify(SUPABASE_URL));
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const URL="https://yxjfzhpjzlbkrhxrecuc.supabase.co",KEY="sb_publishable_sqmiTtJKZT6V0ciDT8WVsg_NYfBWJ0Q",db=supabase.createClient(URL,KEY),$=x=>document.getElementById(x);let user=null,timer;
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cash=x=>"₹"+Number(x||0).toLocaleString("en-IN",{maximumFractionDigits:2});
