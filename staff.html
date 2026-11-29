@@ -70,14 +70,6 @@ async function driveRequest(
 
   return data;
 }
-
-async function getOrCreateFolder(accessToken: string): Promise<string> {
-  const query = [
-    `name='${FOLDER_NAME}'`,
-    `mimeType='${DRIVE_FOLDER_MIME}'`,
-    "trashed=false",
-  ].join(" and ");
-
   const searchUrl = new URL(
     "https://www.googleapis.com/drive/v3/files",
   );
@@ -225,8 +217,6 @@ Deno.serve(async (req) => {
     }
 
     const accessToken = await getGoogleAccessToken();
-
-    const folderId = await getOrCreateFolder(accessToken);
 
     const result = await uploadToDrive(
       file,
