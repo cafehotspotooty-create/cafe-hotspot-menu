@@ -1,4 +1,247 @@
-<!doctype html>
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const FOLDER_NAME = "Cafe Hotspot Purchase Bills";
+const DRIVE_FOLDER_MIME = "166dHsr9aEN4UTCVyMwbM-Sb32BJPST3q";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+async function getGoogleAccessToken(): Promise<string> {
+  const clientId = Deno.env.get("GOOGLE_CLIENT_ID");
+  const clientSecret = Deno.env.get("GOOGLE_CLIENT_SECRET");
+  const refreshToken = Deno.env.get("GOOGLE_REFRESH_TOKEN");
+
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new Error("Google OAuth secrets are missing");
+  }
+
+  const response = await fetch(
+    "https://oauth2.googleapis.com/token",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: "refresh_token",
+      }),
+    },
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.error_description || data.error || "Google token refresh failed",
+    );
+  }
+
+  return data.access_token;
+}
+
+async function driveRequest(
+  url: string,
+  accessToken: string,
+  options: RequestInit = {},
+) {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...options.headers,
+    },
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.error?.message || "Google Drive request failed",
+    );
+  }
+
+  return data;
+}
+
+async function getOrCreateFolder(accessToken: string): Promise<string> {
+  const query = [
+    `name='${FOLDER_NAME}'`,
+    `mimeType='${DRIVE_FOLDER_MIME}'`,
+    "trashed=false",
+  ].join(" and ");
+
+  const searchUrl = new URL(
+    "https://www.googleapis.com/drive/v3/files",
+  );
+
+  searchUrl.searchParams.set("q", query);
+  searchUrl.searchParams.set("pageSize", "100");
+  searchUrl.searchParams.set("fields", "files(id,name)");
+
+  const searchResult = await driveRequest(
+    searchUrl.toString(),
+    accessToken,
+  );
+
+  if (searchResult.files?.length > 0) {
+    return searchResult.files[0].id;
+  }
+
+  const folder = await driveRequest(
+    "https://www.googleapis.com/drive/v3/files?fields=id,name",
+    accessToken,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: FOLDER_NAME,
+        mimeType: DRIVE_FOLDER_MIME,
+      }),
+    },
+  );
+
+  return folder.id;
+}
+
+async function uploadToDrive(
+  file: File,
+  userId: string,
+  accessToken: string,
+  folderId: string,
+) {
+  const metadata = {
+    name: file.name,
+    parents: [folderId],
+    description: `Uploaded by Café Hotspot staff user ${userId}`,
+  };
+
+  const boundary = `upload_${crypto.randomUUID()}`;
+  const fileBytes = new Uint8Array(await file.arrayBuffer());
+
+  const prefix = new TextEncoder().encode(
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${file.type || "application/octet-stream"}\r\n\r\n`,
+  );
+
+  const suffix = new TextEncoder().encode(
+    `\r\n--${boundary}--`,
+  );
+
+  const body = new Uint8Array(
+    prefix.length + fileBytes.length + suffix.length,
+  );
+
+  body.set(prefix, 0);
+  body.set(fileBytes, prefix.length);
+  body.set(suffix, prefix.length + fileBytes.length);
+
+  return await driveRequest(
+    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
+    accessToken,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    },
+  );
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    if (req.method !== "POST") {
+      return Response.json(
+        { error: "POST required" },
+        { status: 405, headers: corsHeaders },
+      );
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const authorization = req.headers.get("Authorization");
+
+    if (!authorization) {
+      return Response.json(
+        { error: "Sign-in required" },
+        { status: 401, headers: corsHeaders },
+      );
+    }
+
+    const supabase = createClient(
+      supabaseUrl,
+      supabaseAnonKey,
+      {
+        global: {
+          headers: { Authorization: authorization },
+        },
+      },
+    );
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return Response.json(
+        { error: "Invalid session" },
+        { status: 401, headers: corsHeaders },
+      );
+    }
+
+    const form = await req.formData();
+    const file = form.get("file");
+
+    if (!(file instanceof File)) {
+      return Response.json(
+        { error: "Receipt file is required" },
+        { status: 400, headers: corsHeaders },
+      );
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      return Response.json(
+        { error: "File must be 10 MB or smaller" },
+        { status: 413, headers: corsHeaders },
+      );
+    }
+
+    const accessToken = await getGoogleAccessToken();
+
+    const folderId = await getOrCreateFolder(accessToken);
+
+    const result = await uploadToDrive(
+      file,
+      user.id,
+      accessToken,
+      folderId,
+    );
+
+    return Response.json(
+      {
+        success: true,
+        fileId: result.id,
+        fileName: result.name,
+        webViewLink: result.webViewLink,
+        folderId,<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Café Hotspot Staff Portal</title>
 <style>
 :root{--bg:#1a1008;--brown:#2c1a0e;--gold:#d4a017;--cream:#fdf6e3;--card:#382414;--line:#62462b}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--cream);font:15px Arial,sans-serif}header{padding:18px;border-bottom:2px solid var(--gold);color:var(--gold);font-weight:bold;letter-spacing:2px;display:flex;justify-content:space-between}.wrap{max-width:1000px;margin:22px auto;padding:0 14px}.panel,.order{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}h1{font-size:23px}h2{color:var(--gold);font-size:19px}input,textarea{display:block;width:100%;padding:11px;margin:6px 0 12px;border-radius:7px;border:1px solid #b59b75;font:inherit}button{padding:11px 14px;border:0;border-radius:7px;background:var(--gold);font-weight:bold;cursor:pointer}.muted{color:#cdbb9d;font-size:13px}.hidden{display:none!important}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.tabs button{background:#4a321d;color:var(--cream)}.tabs .active{background:var(--gold);color:#21160f}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}.order{white-space:normal}.order-dinein{border-left:5px solid #36b7a5;background:linear-gradient(110deg,rgba(54,183,165,.13),transparent 55%),var(--card)}.order-pickup{border-left:5px solid #a78bfa;background:linear-gradient(110deg,rgba(167,139,250,.14),transparent 55%),var(--card)}.order-delivery{border-left:5px solid #f59e0b;background:linear-gradient(110deg,rgba(245,158,11,.14),transparent 55%),var(--card)}.type-badge{display:inline-block;padding:5px 9px;border-radius:999px;font-size:11px;font-weight:bold;letter-spacing:.4px;margin-left:7px;vertical-align:middle}.type-dinein{background:rgba(54,183,165,.2);color:#75e2d2;border:1px solid #36b7a5}.type-pickup{background:rgba(167,139,250,.2);color:#d0c0ff;border:1px solid #a78bfa}.type-delivery{background:rgba(245,158,11,.2);color:#ffd08a;border:1px solid #f59e0b}.error{color:#ffb6a9}.ok{color:#b6f2c0}@media(max-width:600px){.wrap{margin:12px auto}}
@@ -9,7 +252,15 @@
 <div class="tabs"><button class="active" data-tab="orders">Orders</button><button data-tab="taxi">Taxi requests</button><button data-tab="purchase">Purchase tracker</button></div>
 <section id="orders" class="panel"><div class="row"><h2>Open orders</h2><button onclick="loadOrders()">Refresh</button></div><p id="omsg" class="muted"></p><div id="olist"></div></section>
 <section id="taxi" class="panel hidden"><div class="row"><h2>Unshared taxi requests</h2><button onclick="loadTaxi()">Refresh</button></div><p id="tmsg" class="muted"></p><div id="tlist"></div></section>
-<section id="purchase" class="panel hidden"><h2>Purchase tracker</h2><form id="purchaseform"><label>Date</label><input id="pdate" type="date" required><label>Vendor</label><input id="vendor" required><label>Category</label><input id="category" required><label>Amount (₹)</label><input id="amount" type="number" min=".01" step=".01" required><label>Notes</label><textarea id="notes"></textarea><label>Bill photo or PDF</label><input id="bill" type="file" accept="image/*,.pdf" required><button id="save">Upload bill & save</button><p id="pmsg" class="muted"></p></form></section></section></main>
+<section id="purchase" class="panel hidden"><h2>Purchase tracker</h2><form id="purchaseform"><label>Date</label><input id="pdate" type="date" required><label>Vendor</label><input id="vendor" required><label>Category</label><input id="category" required><label>Amount (₹)</label><input id="amount" type="number" min=".01" step=".01" required><label>Notes</label><textarea id="notes"></textarea><label>Bill photo or PDF</label><input id="bill" type="file" accept="image/*,.pdf" required><button id="save">Upload bill & save</button><p id="pmsg" class="muted"></p></form><hr style="border-color:#62462b;margin:25px 0">
+
+<div class="row">
+  <h2>Purchase Bills</h2>
+  <button onclick="loadPurchases()">Refresh</button>
+</div>
+
+<p id="purchasesmsg" class="muted"></p>
+<div id="purchaseslist"></div></section></section></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>
 const SUPABASE_URL = "https://yxjfzhpjzlbkrhxrecuc.supabase.co";
 const SUPABASE_KEY = "sb_publishable_sqmiTtJKZT6V0ciDT8WVsg_NYfBWJ0Q";
@@ -21,7 +272,21 @@ const cash=x=>"₹"+Number(x||0).toLocaleString("en-IN",{maximumFractionDigits:2
 function session(u){user=u;$("login").classList.toggle("hidden",!!u);$("app").classList.toggle("hidden",!u);$("logout").classList.toggle("hidden",!u);if(u){$("welcome").textContent="Welcome, "+(u.user_metadata?.display_name||u.user_metadata?.employee_name||u.user_metadata?.full_name||u.user_metadata?.name||"Staff");loadOrders();loadTaxi();clearInterval(timer);timer=setInterval(()=>{loadOrders();loadTaxi()},15000)}else clearInterval(timer)}
 $("signin").onclick=async()=>{ if(!db)return; $("signin").disabled=true; $("loginmsg").textContent="Signing in…"; try { const {data,error}=await db.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value}); if(error) throw error; $("password").value=""; session(data.user); } catch(e) { console.error("Sign-in error:",e); $("loginmsg").textContent="Sign-in failed: "+(e.message||"Check the account and connection."); } finally { $("signin").disabled=false; } };
 $("logout").onclick=async()=>{await db.auth.signOut();session(null)};if(db) db.auth.getSession().then(({data,error})=>{if(error){console.error("Session check failed:",error);return;}session(data.session?.user||null);}).catch(e=>console.error("Session check failed:",e));
-document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x===b));["orders","taxi","purchase"].forEach(id=>$(id).classList.toggle("hidden",id!==b.dataset.tab))});
+document.querySelectorAll("[data-tab]").forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll("[data-tab]").forEach(x =>
+      x.classList.toggle("active", x === b)
+    );
+
+    ["orders", "taxi", "purchase"].forEach(id =>
+      $(id).classList.toggle("hidden", id !== b.dataset.tab)
+    );
+
+    if (b.dataset.tab === "purchase") {
+      loadPurchases();
+    }
+  };
+});
 const ORDER_STATUS_LABELS={pending:"Received",confirmed:"Acknowledged",ready_for_collection:"Ready for collection",dispatched:"Dispatched",delivered:"Delivered",preparing:"Preparing",completed:"Completed",cancelled:"Cancelled",whatsapp_opened:"WhatsApp opened"};
 function orderActionButtons(o){const type=String(o.order_type||o.items?.order_type||"dinein").toLowerCase();const status=String(o.order_status||"pending").toLowerCase();const isDelivery=type==="delivery";const msg=(text)=>`<button onclick="advanceOrder('${esc(o.id)}','${text}')">${text==="confirmed"?"Acknowledge":text==="ready_for_collection"?"Ready for collection":text==="dispatched"?"Dispatched":"Mark delivered"}</button>`;
  if(status==="pending"||status==="whatsapp_opened")return msg("confirmed");
@@ -33,7 +298,40 @@ function customerMessage(status,o){const name=o.customer_name||"there";let numbe
 window.advanceOrder=async(id,nextStatus)=>{const {data:o,error:readError}=await db.from("customer_orders").select("id,order_no,customer_name,customer_phone,items,order_status").eq("id",id).single();if(readError||!o){alert("Could not load order details.");return;}o.order_type=o.order_type||o.items?.order_type||"dinein";if(nextStatus==="delivered"){if(!confirm("Mark this delivery as delivered? This only updates the staff/owner record; no customer message will be sent."))return;}else{const url=customerMessage(nextStatus,o);if(!url){alert("Customer phone number is missing, so WhatsApp cannot be opened.");return;}window.open(url,"_blank","noopener");}
  const {error}=await db.from("customer_orders").update({order_status:nextStatus}).eq("id",id);if(error){alert("Status update failed. Check the customer_orders status constraint and permissions.");return;}await loadOrders();};
 async function loadOrders(){if(!user)return;$("omsg").textContent="Loading…";let {data,error}=await db.from("customer_orders").select("id,order_no,customer_name,customer_phone,items,total_amount,order_status,created_at").not("order_status","in","(completed,cancelled,delivered,ready_for_collection)").order("created_at");if(error){console.error("Orders query failed:",error);$("omsg").textContent="Could not load orders: "+(error.message||"Unknown Supabase error")+(error.code?" (code "+error.code+")":"");return}$("omsg").textContent=data.length?data.length+" open order(s)":"No open orders."; $("olist").innerHTML=data.map(o=>{let rawItems=o.items;let itemList=Array.isArray(rawItems)?rawItems:(Array.isArray(rawItems?.lines)?rawItems.lines:(Array.isArray(rawItems?.items)?rawItems.items:[]));let items=itemList.length?itemList.map(i=>`${i.quantity||i.qty||1} × ${i.name||i.item_name||i.item_id||i.title||"Item"}${i.unit_price!=null?` — ${cash(i.unit_price)}`:i.price!=null?` — ${cash(i.price)}`:""}`).join("\n"):typeof rawItems==="string"?rawItems:JSON.stringify(rawItems||"");const rawType=String(o.order_type||rawItems?.order_type||"dinein").toLowerCase().replace(/[\s_-]/g,"");const type=rawType==="delivery"?"delivery":rawType==="pickup"?"pickup":"dinein";const typeLabel=type==="delivery"?"Delivery":type==="pickup"?"Pickup":"Dine-in";return `<article class="order order-${type}"><b>Order ${esc(o.order_no)}</b><span class="type-badge type-${type}">${esc(typeLabel.toUpperCase())}</span><p class="muted">${esc(new Date(o.created_at).toLocaleString("en-IN"))} · ${esc(ORDER_STATUS_LABELS[o.order_status]||o.order_status)}</p>${esc(o.customer_name)} · ${esc(o.customer_phone)}<p style="white-space:pre-line">${esc(items)}</p><b>${cash(o.total_amount)}</b><p>${orderActionButtons(o)}</p></article>`}).join("")}
-async function loadTaxi(){if(!user)return;$("tmsg").textContent="Loading…";let {data,error}=await db.from("taxi_requests").select("id,customer_name,customer_phone,created_at,request_time,shared_at").is("shared_at",null).order("created_at");if(error){$("tmsg").textContent="Load failed; verify taxi_requests columns and permissions.";return}$("tmsg").textContent=data.length?data.length+" request(s)":"No unshared requests."; $("tlist").innerHTML=data.map(t=>`<article class="order"><b>Taxi request</b><p class="muted">${esc(t.request_time||t.created_at||"")}</p>${esc(t.customer_name||"Not provided")} · ${esc(t.customer_phone)}<p><button onclick="shareTaxi('${esc(t.id)}','${esc(t.customer_name||"")}','${esc(t.customer_phone||"")}')">Share via WhatsApp</button></p></article>`).join("")}
+async function loadTaxi() {
+  if (!user) return;
+
+  $("tmsg").textContent = "Loading…";
+
+  const { data, error } = await db
+    .from("taxi_requests")
+    .select("id,customer_name,customer_phone,created_at,shared_at")
+    .is("shared_at", null)
+    .order("created_at");
+
+  if (error) {
+    console.error("Taxi load error:", error);
+    $("tmsg").textContent = "Could not load taxi requests: " + error.message;
+    return;
+  }
+
+  $("tmsg").textContent = data.length
+    ? data.length + " request(s)"
+    : "No unshared requests.";
+
+  $("tlist").innerHTML = data.map(t => `
+    <article class="order">
+      <b>Taxi request</b>
+      <p class="muted">${esc(t.created_at || "")}</p>
+      ${esc(t.customer_name || "Not provided")} · ${esc(t.customer_phone || "")}
+      <p>
+        <button onclick="shareTaxi('${esc(t.id)}','${esc(t.customer_name || "")}','${esc(t.customer_phone || "")}')">
+          Share via WhatsApp
+        </button>
+      </p>
+    </article>
+  `).join("");
+}
 window.shareTaxi=async(id,n,p)=>{open("https://wa.me/?text="+encodeURIComponent(`Cab request from Café Hotspot\nName: ${n||"Not provided"}\nPh: ${p}`),"_blank");let {error}=await db.from("taxi_requests").update({shared_at:new Date().toISOString()}).eq("id",id);if(error)alert("WhatsApp opened, but marking shared failed.");else loadTaxi()};
 $("pdate").value=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
 $("purchaseform").onsubmit=async e=>{e.preventDefault();if(!user)return;let f=$("bill").files[0];if(!f)return;let {data:{session}}=await db.auth.getSession();$("save").disabled=true;$("pmsg").textContent="Uploading bill…";try{let fd=new FormData();fd.append("file",f);let r=await fetch(SUPABASE_URL+"/functions/v1/upload-purchase-bill",{method:"POST",headers:{Authorization:"Bearer "+session.access_token,apikey:SUPABASE_KEY},body:fd}),u=await r.json();if(!r.ok)throw Error(u.error||u.message||"Drive upload failed");let rec={purchase_date:$("pdate").value,vendor:$("vendor").value.trim(),category:$("category").value.trim(),amount:Number($("amount").value),notes:$("notes").value.trim()||null,drive_file_id:u.fileId||u.id,drive_file_name:u.fileName||u.name||f.name,drive_file_url:u.webViewLink||u.url||u.link||null,uploaded_by:user.id};let {error}=await db.from("purchase_records").insert(rec);if(error)throw error;$("purchaseform").reset();$("pdate").value=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});$("pmsg").className="muted ok";$("pmsg").textContent="Bill uploaded and purchase record saved."}catch(err){$("pmsg").className="muted error";$("pmsg").textContent="Save failed: "+err.message+". If upload succeeded, check Drive before retrying."}finally{$("save").disabled=false}};
