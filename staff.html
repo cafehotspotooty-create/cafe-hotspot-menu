@@ -126,6 +126,68 @@ async function loadTaxi() {
 }
 window.shareTaxi=async(id,n,p)=>{open("https://wa.me/?text="+encodeURIComponent(`Cab request from Café Hotspot\nName: ${n||"Not provided"}\nPh: ${p}`),"_blank");let {error}=await db.from("taxi_requests").update({shared_at:new Date().toISOString()}).eq("id",id);if(error)alert("WhatsApp opened, but marking shared failed.");else loadTaxi()};
 $("pdate").value=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
-$("purchaseform").onsubmit=async e=>{e.preventDefault();if(!user)return;let f=$("bill").files[0];if(!f)return;let {data:{session}}=await db.auth.getSession();$("save").disabled=true;$("pmsg").textContent="Uploading bill…";try{let fd=new FormData();fd.append("file",f);let r=await fetch(SUPABASE_URL+"/functions/v1/upload-purchase-bill",{method:"POST",headers:{Authorization:"Bearer "+session.access_token,apikey:SUPABASE_KEY},body:fd}),u=await r.json();if(!r.ok)throw Error(u.error||u.message||"Drive upload failed");let rec={purchase_date:$("pdate").value,vendor:$("vendor").value.trim(),category:$("category").value.trim(),amount:Number($("amount").value),notes:$("notes").value.trim()||null,drive_file_id:u.fileId||u.id,drive_file_name:u.fileName||u.name||f.name,drive_file_url:u.webViewLink||u.url||u.link||null,uploaded_by:user.id};let {error}=await db.from("purchase_records").insert(rec);if(error)throw error;$("purchaseform").reset();$("pdate").value=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});$("pmsg").className="muted ok";$("pmsg").textContent="Bill uploaded and purchase record saved."}catch(err){$("pmsg").className="muted error";$("pmsg").textContent="Save failed: "+err.message+". If upload succeeded, check Drive before retrying."}finally{$("save").disabled=false}};
-await loadPurchases();
+$("purchaseform").onsubmit = async e => {
+  e.preventDefault();
+  if (!user) return;
+
+  let f = $("bill").files[0];
+  if (!f) return;
+
+  let { data: { session } } = await db.auth.getSession();
+
+  $("save").disabled = true;
+  $("pmsg").textContent = "Uploading bill…";
+
+  try {
+    let fd = new FormData();
+    fd.append("file", f);
+
+    let r = await fetch(
+      SUPABASE_URL + "/functions/v1/upload-purchase-bill",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + session.access_token,
+          apikey: SUPABASE_KEY
+        },
+        body: fd
+      }
+    );
+
+    let u = await r.json();
+    if (!r.ok) throw Error(u.error || u.message || "Drive upload failed");
+
+    let rec = {
+      purchase_date: $("pdate").value,
+      vendor: $("vendor").value.trim(),
+      category: $("category").value.trim(),
+      amount: Number($("amount").value),
+      notes: $("notes").value.trim() || null,
+      drive_file_id: u.fileId || u.id,
+      drive_file_name: u.fileName || u.name || f.name,
+      drive_file_url: u.webViewLink || u.url || u.link || null,
+      uploaded_by: user.id
+    };
+
+    let { error } = await db.from("purchase_records").insert(rec);
+    if (error) throw error;
+
+    $("purchaseform").reset();
+    $("pdate").value = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Kolkata"
+    });
+
+    $("pmsg").className = "muted ok";
+    $("pmsg").textContent = "Bill uploaded and purchase record saved.";
+
+    await loadPurchases();
+
+  } catch (err) {
+    $("pmsg").className = "muted error";
+    $("pmsg").textContent = "Save failed: " + err.message;
+  } finally {
+    $("save").disabled = false;
+  }
+};
+  await loadPurchases();
 </script></body></html>
