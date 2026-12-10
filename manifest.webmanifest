@@ -1,0 +1,24 @@
+{
+  "name": "Café Hotspot",
+  "short_name": "Hotspot",
+  "description": "Café Hotspot staff order notifications",
+  "start_url": "/staff.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#211208",
+  "theme_color": "#d9a514",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
