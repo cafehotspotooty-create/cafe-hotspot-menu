@@ -10,8 +10,8 @@ self.addEventListener('push', event => {
 
   const options = {
     body: data.body || 'A customer has placed a new order.',
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: data.tag || 'cafe-hotspot-new-order',
     renotify: true,
     data: { url: data.url || '/staff.html' },
