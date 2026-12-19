@@ -723,6 +723,7 @@
       <option value="pickup">Pickup at Café Hotspot</option>
       <option value="delivery">Deliver to cottage</option>
     </select>
+    <div id="dineInOnlyNotice" role="status" aria-live="polite" style="display:none;margin:10px 0;padding:11px 13px;border-radius:9px;background:rgba(180,80,50,.10);border:1px solid rgba(180,120,70,.35);color:var(--text);font-size:.9rem;line-height:1.45;">Currently accepting dine-in orders only.</div>
     <div id="cottageDeliveryFields" style="display:none;">
       <label for="cottageSelect">Type or select your cottage / destination</label>
       <div class="cottage-picker" id="cottagePicker">
@@ -777,6 +778,43 @@
   const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_sqmiTtJKZT6V0ciDT8WVsg_NYfBWJ0Q";
   const { createClient } = window.supabase;
   const db = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
+  // Owner-controlled ordering restriction. The database RPC remains authoritative.
+  let dineInOnlyMode = false;
+  let dineInOnlyStatusLoaded = false;
+
+  async function loadDineInOnlyMode() {
+    const { data, error } = await db.rpc('get_cafe_dine_in_only_status');
+    if (error) {
+      console.error('Could not load Dine-in Only Mode:', error);
+      dineInOnlyStatusLoaded = false;
+      applyDineInOnlyModeUI();
+      return false;
+    }
+    const enabled = typeof data === 'boolean' ? data : data?.dine_in_only;
+    if (typeof enabled !== 'boolean') {
+      console.error('Unexpected response from get_cafe_dine_in_only_status:', data);
+      dineInOnlyStatusLoaded = false;
+      applyDineInOnlyModeUI();
+      return false;
+    }
+    dineInOnlyMode = enabled;
+    dineInOnlyStatusLoaded = true;
+    applyDineInOnlyModeUI();
+    return true;
+  }
+
+  function applyDineInOnlyModeUI() {
+    const selector = document.getElementById('orderFulfilment');
+    const notice = document.getElementById('dineInOnlyNotice');
+    if (!selector) return;
+    const pickupOption = selector.querySelector('option[value="pickup"]');
+    const deliveryOption = selector.querySelector('option[value="delivery"]');
+    if (pickupOption) { pickupOption.disabled = dineInOnlyMode; pickupOption.hidden = dineInOnlyMode; }
+    if (deliveryOption) { deliveryOption.disabled = dineInOnlyMode; deliveryOption.hidden = dineInOnlyMode; }
+    if (dineInOnlyMode && selector.value !== 'dinein') selector.value = 'dinein';
+    if (notice) notice.style.display = dineInOnlyMode ? 'block' : 'none';
+  }
 
   let isDark = true;
   const WHATSAPP_NUMBER = "919677787133";
@@ -1128,6 +1166,7 @@
   }
 
   function updateDeliveryUI() {
+    applyDineInOnlyModeUI();
     const delivery = document.getElementById('orderFulfilment').value === 'delivery';
     document.getElementById('cottageDeliveryFields').style.display = delivery ? 'block' : 'none';
     updateDeliveryFeeDisplay();
@@ -1259,6 +1298,13 @@
       alert(getOrderingHoursStatus().message);
       return;
     }
+    // Recheck the latest owner setting before validating/submitting this order.
+    await loadDineInOnlyMode();
+    const requestedMode = document.getElementById('orderFulfilment')?.value || 'dinein';
+    if (dineInOnlyMode && requestedMode !== 'dinein') {
+      alert('Currently accepting dine-in orders only. Please select dine-in.');
+      return;
+    }
     const entries = Object.entries(cart);
     if (entries.length === 0) { alert('Your cart is empty!'); return; }
 
@@ -1330,11 +1376,13 @@
     if (successOverlay) successOverlay.style.display = 'flex';
   }
 
-  document.addEventListener('DOMContentLoaded', () => { setupAddButtons(); applyQrEntryMode(); refreshOrderingHoursUI(); setupCottagePicker(); });
+  document.addEventListener('DOMContentLoaded', () => { setupAddButtons(); applyQrEntryMode(); refreshOrderingHoursUI(); setupCottagePicker(); loadDineInOnlyMode(); });
   setupAddButtons();
   applyQrEntryMode();
   refreshOrderingHoursUI();
+  loadDineInOnlyMode();
   setInterval(refreshOrderingHoursUI, 30000);
+  setInterval(loadDineInOnlyMode, 30000);
 </script>
 </body>
 </html>
