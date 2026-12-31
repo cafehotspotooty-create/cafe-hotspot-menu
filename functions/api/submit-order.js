@@ -96,7 +96,14 @@ async function verifyQuote(token, secret) {
       !Number.isFinite(payload.latitude) || !Number.isFinite(payload.longitude) ||
       typeof payload.address !== 'string' || typeof payload.googleMapsUrl !== 'string' ||
       !Number.isFinite(payload.fee)) return null;
-  const expectedFee = feeFor(payload.distanceMeters / 1000);
+  const expectedAdjustedDistanceMeters = Math.ceil(payload.distanceMeters * 1.20);
+
+if (
+  !Number.isFinite(payload.adjustedDistanceMeters) ||
+  payload.adjustedDistanceMeters !== expectedAdjustedDistanceMeters
+) return null;
+
+const expectedFee = feeFor(payload.adjustedDistanceMeters / 1000);
   if (expectedFee === null || expectedFee !== payload.fee) return null;
   return payload;
 }
