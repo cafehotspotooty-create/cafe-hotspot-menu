@@ -1009,11 +1009,11 @@
     // Prefer the pinned destination coordinates over the map camera position.
     // In full Google Maps URLs, @lat,lng may be the camera centre, while
     // !3dlat!4dlng identifies the actual place pin.
-    const patterns = [
-      /!3d(-?\\d+(?:\\.\\d+)?)!4d(-?\\d+(?:\\.\\d+)?)/,
-      /[?&](?:q|query|destination)=(-?\\d+(?:\\.\\d+)?),\\s*(-?\\d+(?:\\.\\d+)?)/i,
-      /@(-?\\d+(?:\\.\\d+)?),\\s*(-?\\d+(?:\\.\\d+)?)/
-    ];
+   const patterns = [
+  /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+  /[?&](?:q|query|destination)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/i,
+  /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/
+];
     for (const pattern of patterns) {
       const match = url.match(pattern);
       if (match) {
