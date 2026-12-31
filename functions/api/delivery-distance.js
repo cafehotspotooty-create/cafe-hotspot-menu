@@ -101,6 +101,7 @@ const fee = deliveryFeeFor(adjustedOneWayKm);
       latitude,
       longitude,
       distanceMeters,
+      adjustedDistanceMeters,
       durationSeconds,
       fee,
       issuedAt: now,
