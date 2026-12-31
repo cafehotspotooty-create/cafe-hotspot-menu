@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Café Hotspot | Owner Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#120d09;--panel:#21170f;--panel2:#2b1d12;--gold:#f2c75c;--text:#fff7e9;--muted:#cbb99f;--line:#60472f;--green:#1d7548;--red:#873b32}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Arial,sans-serif}
+header{padding:16px 20px;background:#1b120c;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:800;letter-spacing:1px;color:var(--gold)}main{max-width:850px;margin:28px auto;padding:0 16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 8px 24px #0003}
+h1,h2{margin:0 0 10px}h1{font-size:25px}h2{font-size:20px;color:var(--gold)}p{margin:7px 0;color:var(--muted)}
+label{display:block;margin:12px 0 5px;color:var(--muted)}input:not([type=checkbox]){width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:#100b07;color:var(--text);font-size:16px}
+button{border:0;border-radius:9px;padding:12px 16px;background:var(--gold);color:#241609;font-weight:700;font-size:15px;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#59432e;color:white}.hidden{display:none!important}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.status{padding:5px 10px;border-radius:20px;background:#46351f;color:#ffe6a4;font-size:13px;font-weight:700}
+.status.on{background:#6c3028;color:#ffd0c9}.status.off{background:#174d32;color:#c2f5d1}
+.switch{position:relative;display:inline-block;width:62px;height:34px;flex:0 0 auto;margin:0}
+.switch input{opacity:0;width:0;height:0}.slider{position:absolute;inset:0;background:#65594b;border-radius:30px;cursor:pointer;transition:.2s}
+.slider:before{content:"";position:absolute;height:26px;width:26px;left:4px;top:4px;background:white;border-radius:50%;transition:.2s}
+.switch input:checked+.slider{background:var(--red)}.switch input:checked+.slider:before{transform:translateX(28px)}
+.notice{padding:12px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);margin-top:14px}
+.msg{min-height:22px;font-size:14px}.error{color:#ffaaa0}.ok{color:#a8edbd}.small{font-size:13px}.placeholder{opacity:.75}
+@media(max-width:520px){.panel{padding:16px}header{padding:13px 15px}}
+</style></head>
+<body>
+<header><div class="brand">CAFÉ HOTSPOT · OWNER</div><button id="logout" class="secondary hidden">Sign out</button></header>
+<main>
+<section id="loginPanel" class="panel">
+<h1>Owner sign in</h1><p>Sign in using your existing Café Hotspot owner account.</p>
+<label for="email">Email</label><input id="email" type="email" autocomplete="username">
+<label for="password">Password</label><input id="password" type="password" autocomplete="current-password">
+<p id="loginMsg" class="msg"></p><button id="loginBtn">Sign in</button>
+</section>
+<section id="dashboard" class="hidden">
+<div class="panel"><h1 id="welcome">Owner Dashboard</h1><p>Control ordering availability for Café Hotspot.</p></div>
+<div class="panel">
+<div class="row"><div><h2>Dine-in Only Mode</h2><p>When ON, new pickup and delivery orders are blocked. Dine-in orders remain available.</p></div>
+<label class="switch" aria-label="Dine-in Only Mode"><input id="dineInOnlyToggle" type="checkbox" disabled><span class="slider"></span></label></div>
+<div class="notice"><div class="row"><strong id="modeLabel">Checking current setting…</strong><span id="modeBadge" class="status">Loading</span></div>
+<p id="modeDescription" class="small">Existing accepted orders are not cancelled or changed.</p></div>
+<p id="settingMsg" class="msg" aria-live="polite"></p><button id="refreshBtn" class="secondary">Refresh setting</button>
+</div>
+<div class="panel placeholder"><h2>More owner tools</h2><p>Sales reports, purchase reports, staff reports and cottage management can be added after their database access is verified.</p></div>
+</section></main>
+<script>
+const SUPABASE_URL="https://yxjfzhpjzlbkrhxrecuc.supabase.co";
+const SUPABASE_KEY="sb_publishable_sqmiTtJKZT6V0ciDT8WVsg_NYfBWJ0Q";
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);let currentUser=null,busy=false;
+function isOwner(u){return String(u?.app_metadata?.role||"").toLowerCase()==="owner";}
+function showLogin(message=""){currentUser=null;$("loginPanel").classList.remove("hidden");$("dashboard").classList.add("hidden");$("logout").classList.add("hidden");$("loginMsg").textContent=message;}
+async function showDashboard(user){currentUser=user;$("loginPanel").classList.add("hidden");$("dashboard").classList.remove("hidden");$("logout").classList.remove("hidden");$("welcome").textContent="Welcome, "+(user.user_metadata?.full_name||user.user_metadata?.name||user.email||"Owner");await loadSetting();}
+async function handleSession(user){if(!user){showLogin();return;}if(!isOwner(user)){await db.auth.signOut();showLogin("This account does not have owner access.");return;}await showDashboard(user);}
+async function loadSetting(){
+ if(!currentUser||busy)return;$("dineInOnlyToggle").disabled=true;$("settingMsg").textContent="Loading setting…";
+ const {data,error}=await db.rpc("get_cafe_order_settings");
+ if(error){$("settingMsg").className="msg error";$("settingMsg").textContent="Could not load setting: "+error.message+". The owner RPC may not be created yet.";$("modeLabel").textContent="Setting unavailable";$("modeBadge").textContent="Error";return;}
+ const enabled=typeof data==="boolean"?data:data?.dine_in_only;
+ if(typeof enabled!=="boolean"){$("settingMsg").className="msg error";$("settingMsg").textContent="Unexpected response from get_cafe_order_settings.";return;}
+ $("dineInOnlyToggle").checked=enabled;$("modeLabel").textContent=enabled?"Dine-in orders only":"All order types enabled";$("modeBadge").textContent=enabled?"ON":"OFF";$("modeBadge").className="status "+(enabled?"on":"off");
+ $("modeDescription").textContent=enabled?"New pickup and delivery orders are blocked. Existing orders remain available to staff.":"Dine-in, pickup and delivery orders can be submitted, subject to normal ordering rules.";
+ $("settingMsg").className="msg ok";$("settingMsg").textContent="Setting loaded.";$("dineInOnlyToggle").disabled=false;
+}
+$("loginBtn").onclick=async()=>{$("loginBtn").disabled=true;$("loginMsg").textContent="Signing in…";const {data,error}=await db.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});$("loginBtn").disabled=false;if(error){$("loginMsg").textContent="Sign-in failed: "+error.message;return;}$("password").value="";await handleSession(data.user);};
+$("logout").onclick=async()=>{await db.auth.signOut();showLogin("Signed out.");};
+$("refreshBtn").onclick=loadSetting;
+$("dineInOnlyToggle").onchange=async()=>{if(!currentUser||busy)return;const desired=$("dineInOnlyToggle").checked;busy=true;$("dineInOnlyToggle").disabled=true;$("settingMsg").className="msg";$("settingMsg").textContent="Updating setting…";const {data,error}=await db.rpc("set_cafe_dine_in_only",{p_enabled:desired});busy=false;if(error||data===false||data?.success===false){$("settingMsg").className="msg error";$("settingMsg").textContent="Update failed: "+(error?.message||data?.message||"The setting was not changed.");await loadSetting();return;}await loadSetting();};
+db.auth.getSession().then(({data,error})=>{if(error){showLogin("Session check failed: "+error.message);return;}handleSession(data.session?.user||null);});
+db.auth.onAuthStateChange((_event,session)=>{if(!session?.user)showLogin();});
+</script></body></html>
