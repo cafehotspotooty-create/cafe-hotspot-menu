@@ -359,7 +359,7 @@ BEGIN
         'order_type', v_order_type
     );
 END;
-$function$
+$function$;
 
 -- Keep the existing browser-facing RPC for dine-in and pickup, but delivery is
 -- blocked inside the function unless the caller is the service role.
