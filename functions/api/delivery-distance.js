@@ -80,10 +80,15 @@ export async function onRequestPost({ request, env }) {
       return json({ success: false, message: "No drivable route was found for this location." }, 422);
     }
 
-    const distanceMeters = Number(route.distanceMeters);
-    const durationSeconds = Number.parseInt(String(route.duration || "0s").replace(/s$/, ""), 10) || 0;
-    const oneWayKm = distanceMeters / 1000;
-    const fee = deliveryFeeFor(oneWayKm);
+   const distanceMeters = Number(route.distanceMeters);
+const durationSeconds = Number.parseInt(String(route.duration || "0s").replace(/s$/, ""), 10) || 0;
+
+// Apply 20% buffer only for customer delivery-fee calculation.
+const oneWayKm = distanceMeters / 1000;
+const adjustedOneWayKm = oneWayKm * 1.20;
+const adjustedDistanceMeters = Math.ceil(distanceMeters * 1.20);
+
+const fee = deliveryFeeFor(adjustedOneWayKm);
 
     if (fee === null) {
       return json({ success: false, message: "This location is beyond our 10 km automatic delivery range. Please contact Café Hotspot for a separate quote." }, 422);
