@@ -109,7 +109,15 @@ const fee = deliveryFeeFor(adjustedOneWayKm);
     };
 
     const token = await signQuote(quote, env.DELIVERY_QUOTE_SECRET);
-    return json({ success: true, distanceMeters, durationSeconds, fee, token, expiresAt: quote.expiresAt });
+    return json({
+  success: true,
+  distanceMeters,
+  adjustedDistanceMeters,
+  durationSeconds,
+  fee,
+  token,
+  expiresAt: quote.expiresAt
+});
 
   } catch (error) {
     console.error("Delivery distance function failed:", error);
