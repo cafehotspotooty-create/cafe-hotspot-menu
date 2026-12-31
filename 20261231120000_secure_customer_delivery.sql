@@ -145,18 +145,18 @@ BEGIN
             v_one_way_km := v_round_trip_km / 2;
         END IF;
 
-        -- Customer delivery fee slabs based on one-way distance
-        v_delivery_fee := CASE
-            WHEN v_one_way_km <= 1 THEN 30
-            WHEN v_one_way_km <= 2 THEN 50
-            WHEN v_one_way_km <= 3 THEN 70
-            WHEN v_one_way_km <= 4 THEN 90
-            WHEN v_one_way_km <= 5 THEN 110
-            WHEN v_one_way_km <= 6 THEN 120
-            WHEN v_one_way_km <= 8 THEN 140
-            WHEN v_one_way_km <= 10 THEN 160
-            ELSE NULL
-        END;
+        -- Customer delivery fee slabs based on one-way distance + 20% buffer
+v_delivery_fee := CASE
+    WHEN v_one_way_km * 1.20 <= 1 THEN 30
+    WHEN v_one_way_km * 1.20 <= 2 THEN 50
+    WHEN v_one_way_km * 1.20 <= 3 THEN 70
+    WHEN v_one_way_km * 1.20 <= 4 THEN 90
+    WHEN v_one_way_km * 1.20 <= 5 THEN 110
+    WHEN v_one_way_km * 1.20 <= 6 THEN 120
+    WHEN v_one_way_km * 1.20 <= 8 THEN 140
+    WHEN v_one_way_km * 1.20 <= 10 THEN 160
+    ELSE NULL
+END;
 
         IF v_delivery_fee IS NULL THEN
             RAISE EXCEPTION 'Delivery beyond 10 km requires a separate quote';
