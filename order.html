@@ -721,25 +721,26 @@
     <select id="orderFulfilment" onchange="updateDeliveryUI(); updateCartUI(); refreshOrderingHoursUI()">
       <option value="dinein" selected>Dine-in at Café Hotspot</option>
       <option value="pickup">Pickup at Café Hotspot</option>
-      <option value="delivery">Deliver to cottage</option>
+      <option value="delivery">Delivery to my location</option>
     </select>
     <div id="dineInOnlyNotice" role="status" aria-live="polite" style="display:none;margin:10px 0;padding:11px 13px;border-radius:9px;background:rgba(180,80,50,.10);border:1px solid rgba(180,120,70,.35);color:var(--text);font-size:.9rem;line-height:1.45;">Currently accepting dine-in orders only.</div>
     <div id="cottageDeliveryFields" style="display:none;">
-      <label for="cottageSelect">Type or select your cottage / destination</label>
-      <div class="cottage-picker" id="cottagePicker">
-        <input id="cottageSelect" type="text" autocomplete="off"
-          placeholder="Start typing cottage name..." aria-autocomplete="list"
-          aria-controls="cottageSuggestions" aria-expanded="false">
-        <button type="button" id="cottageDropdownToggle" class="cottage-dropdown-toggle"
-          aria-label="Show cottage list" aria-expanded="false">▾</button>
+      <label for="deliveryAddress">Full delivery address</label>
+      <textarea id="deliveryAddress" rows="2" maxlength="300"
+        placeholder="House / cottage name, street, area and nearby landmark"></textarea>
+      <label for="deliveryMapLink">Google Maps location pin</label>
+      <input id="deliveryMapLink" type="url" inputmode="url"
+        placeholder="Paste the Google Maps location link">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
+        <button type="button" class="add-btn" id="useCurrentLocationBtn"
+          style="flex:1;min-width:145px;" onclick="useCurrentDeliveryLocation()">Use my current location</button>
+        <button type="button" class="add-btn" id="calculateDeliveryBtn"
+          style="flex:1;min-width:145px;" onclick="calculateDeliveryQuote()">Calculate delivery fee</button>
       </div>
-      <div id="cottageSuggestions" class="cottage-suggestions" role="listbox"
-        aria-label="Available cottages" hidden></div>
-      <label for="roomNumber">Room number</label>
-      <input id="roomNumber" type="text" maxlength="30" placeholder="Enter room number">
-      <label for="deliveryAddress">Delivery instructions / exact location</label>
-      <textarea id="deliveryAddress" rows="2" maxlength="250" placeholder="Building name, entrance, landmark or directions"></textarea>
-      <div class="delivery-fee-row"><span>Delivery charge</span><span id="deliveryFeeText">₹0</span></div>
+      <div id="deliveryQuoteStatus" role="status" aria-live="polite"
+        style="font-size:.82rem;line-height:1.4;margin-top:9px;color:var(--subtext);"></div>
+      <div class="delivery-fee-row"><span>Delivery charge</span><span id="deliveryFeeText">Not calculated</span></div>
+      <div class="delivery-note">Delivery fee is calculated using actual road distance from Café Hotspot. Automatic delivery is available up to 10 km one-way.</div>
     </div>
   </div>
   <div class="cart-subtotal-row" id="cartSubtotalRow" style="display:none;">
@@ -981,8 +982,7 @@
     return Math.round(getTotalPrice() + getGST());
   }
 
-  // Customer delivery pricing is based on one-way distance.
-  // The server independently validates the destination and recalculates all charges.
+  // Automatic delivery distance. The API key stays in the Cloudflare Pages Function.
   const DELIVERY_FEE_SLABS = [
     { maxKm: 1, fee: 30 },
     { maxKm: 2, fee: 50 },
@@ -994,177 +994,179 @@
     { maxKm: 10, fee: 160 }
   ];
 
-  // Load the approved, active delivery destinations from the central Supabase table.
-  // The database remains the single source of truth for cottage names and verified distances.
-  let VERIFIED_COTTAGE_DESTINATIONS = [];
-  let selectedCottage = null;
+  let deliveryQuote = null;
+  let deliveryQuoteBusy = false;
 
-  async function loadCottageDestinations() {
-    const input = document.getElementById('cottageSelect');
-    const list = document.getElementById('cottageSuggestions');
-    if (!input || !list) return;
+  function calculateCustomerDeliveryFee(oneWayKm) {
+    const distance = Number(oneWayKm);
+    if (!Number.isFinite(distance) || distance <= 0) return null;
+    const slab = DELIVERY_FEE_SLABS.find(item => distance <= item.maxKm);
+    return slab ? slab.fee : null;
+  }
 
-    list.innerHTML = '<div class="cottage-suggestion">Loading cottages…</div>';
-    const { data, error } = await db
-      .from('delivery_destinations')
-      .select('id,name,round_trip_km,google_maps_url')
-      .eq('active', true)
-      .order('name', { ascending: true });
+  function parseGoogleMapsCoordinates(value) {
+    const url = String(value || '').trim();
+    if (!url) return null;
 
-    if (error) {
-      console.error('Could not load delivery destinations:', error);
-      list.innerHTML = '<div class="cottage-suggestion">Cottage list is temporarily unavailable. Please try again.</div>';
-      VERIFIED_COTTAGE_DESTINATIONS = [];
-      return;
+    // Full Google Maps URL formats: /@lat,lng, !3dlat!4dlng, or ?q=lat,lng.
+    const patterns = [
+      /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+      /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+      /[?&](?:q|query|destination)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/i
+    ];
+    for (const pattern of patterns) {
+      const match = url.match(pattern);
+      if (match) {
+        const latitude = Number(match[1]);
+        const longitude = Number(match[2]);
+        if (Number.isFinite(latitude) && Number.isFinite(longitude) &&
+            latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
+          return { latitude, longitude };
+        }
+      }
     }
 
-    VERIFIED_COTTAGE_DESTINATIONS = (data || [])
-      .filter(row => row.name && Number.isFinite(Number(row.round_trip_km)) && Number(row.round_trip_km) > 0)
-      .map(row => ({
-        id: row.id,
-        name: String(row.name).trim(),
-        roundTripKm: Number(row.round_trip_km),
-        googleMapsUrl: String(row.google_maps_url || '').trim()
-      }));
-
-    renderCottageSuggestions('');
-  }
-
-  function openCottageSuggestions(filterText = '') {
-    const list = document.getElementById('cottageSuggestions');
-    const input = document.getElementById('cottageSelect');
-    const toggle = document.getElementById('cottageDropdownToggle');
-    if (!list || !input) return;
-    renderCottageSuggestions(filterText);
-    list.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
-    if (toggle) toggle.setAttribute('aria-expanded', 'true');
-  }
-
-  function closeCottageSuggestions() {
-    const list = document.getElementById('cottageSuggestions');
-    const input = document.getElementById('cottageSelect');
-    const toggle = document.getElementById('cottageDropdownToggle');
-    if (list) list.hidden = true;
-    if (input) input.setAttribute('aria-expanded', 'false');
-    if (toggle) toggle.setAttribute('aria-expanded', 'false');
-  }
-
-  function renderCottageSuggestions(filterText = '') {
-    const list = document.getElementById('cottageSuggestions');
-    if (!list) return;
-    const query = String(filterText || '').trim().toLocaleLowerCase();
-    const matches = VERIFIED_COTTAGE_DESTINATIONS.filter(cottage =>
-      cottage.name.toLocaleLowerCase().includes(query)
-    );
-
-    if (!matches.length) {
-      list.innerHTML = '<div class="cottage-suggestion">No matching cottages found.</div>';
-      return;
+    // Also accept a plain "latitude, longitude" pair.
+    const plain = url.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (plain) {
+      const latitude = Number(plain[1]);
+      const longitude = Number(plain[2]);
+      if (latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
+        return { latitude, longitude };
+      }
     }
-
-    list.innerHTML = '';
-    matches.forEach(cottage => {
-      const option = document.createElement('button');
-      option.type = 'button';
-      option.className = 'cottage-suggestion';
-      option.setAttribute('role', 'option');
-      option.textContent = cottage.name;
-      option.addEventListener('click', () => selectCottage(cottage));
-      list.appendChild(option);
-    });
+    return null;
   }
 
-  function selectCottage(cottage) {
-    const input = document.getElementById('cottageSelect');
-    if (!input) return;
-    selectedCottage = cottage;
-    input.value = cottage.name;
-    closeCottageSuggestions();
+  function setDeliveryQuoteStatus(message, isError = false) {
+    const status = document.getElementById('deliveryQuoteStatus');
+    if (status) {
+      status.textContent = message;
+      status.style.color = isError ? '#e07b62' : 'var(--subtext)';
+    }
+  }
+
+  function invalidateDeliveryQuote() {
+    deliveryQuote = null;
+    const feeText = document.getElementById('deliveryFeeText');
+    if (feeText) feeText.textContent = 'Not calculated';
+    setDeliveryQuoteStatus('Enter your address and location pin, then calculate the delivery fee.');
     updateDeliveryFeeDisplay();
   }
 
-  function getSelectedCottage() {
-    const typedName = document.getElementById('cottageSelect')?.value.trim();
-    if (!typedName || !selectedCottage) return null;
-    if (selectedCottage.name.toLocaleLowerCase() !== typedName.toLocaleLowerCase()) return null;
-    return {
-      id: selectedCottage.id,
-      name: selectedCottage.name,
-      roundTripKm: selectedCottage.roundTripKm,
-      oneWayKm: selectedCottage.roundTripKm / 2,
-      googleMapsUrl: selectedCottage.googleMapsUrl
-    };
+  async function useCurrentDeliveryLocation() {
+    if (!navigator.geolocation) {
+      setDeliveryQuoteStatus('Location access is not supported by this browser. Paste a Google Maps pin instead.', true);
+      return;
+    }
+    const button = document.getElementById('useCurrentLocationBtn');
+    if (button) { button.disabled = true; button.textContent = 'Getting location…'; }
+    navigator.geolocation.getCurrentPosition(position => {
+      const latitude = Number(position.coords.latitude.toFixed(7));
+      const longitude = Number(position.coords.longitude.toFixed(7));
+      const input = document.getElementById('deliveryMapLink');
+      if (input) input.value = `https://www.google.com/maps?q=${latitude},${longitude}`;
+      invalidateDeliveryQuote();
+      setDeliveryQuoteStatus('Location captured. Now tap “Calculate delivery fee”.');
+      if (button) { button.disabled = false; button.textContent = 'Use my current location'; }
+    }, error => {
+      const message = error.code === 1
+        ? 'Location permission was denied. Allow location access or paste a Google Maps pin.'
+        : 'Could not get your location. Please paste a Google Maps pin.';
+      setDeliveryQuoteStatus(message, true);
+      if (button) { button.disabled = false; button.textContent = 'Use my current location'; }
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   }
 
-  function setupCottagePicker() {
-    const input = document.getElementById('cottageSelect');
-    const toggle = document.getElementById('cottageDropdownToggle');
-    if (!input || !toggle) return;
+  async function calculateDeliveryQuote() {
+    if (deliveryQuoteBusy) return;
+    const address = document.getElementById('deliveryAddress')?.value.trim() || '';
+    const mapLink = document.getElementById('deliveryMapLink')?.value.trim() || '';
+    if (address.length < 8) {
+      setDeliveryQuoteStatus('Please enter the complete delivery address.', true);
+      document.getElementById('deliveryAddress')?.focus();
+      return;
+    }
+    const coordinates = parseGoogleMapsCoordinates(mapLink);
+    if (!coordinates) {
+      setDeliveryQuoteStatus('Please paste a full Google Maps link containing the location pin, or use “Use my current location”. Short maps.app.goo.gl links may not work here.', true);
+      document.getElementById('deliveryMapLink')?.focus();
+      return;
+    }
 
-    input.addEventListener('focus', () => openCottageSuggestions(input.value));
-    input.addEventListener('input', () => {
-      selectedCottage = null;
-      openCottageSuggestions(input.value);
+    deliveryQuoteBusy = true;
+    const button = document.getElementById('calculateDeliveryBtn');
+    if (button) { button.disabled = true; button.textContent = 'Calculating…'; }
+    setDeliveryQuoteStatus('Calculating actual road distance…');
+    try {
+      const response = await fetch('/api/delivery-distance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(coordinates)
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.message || 'Could not calculate delivery distance. Please try again.');
+      }
+      const oneWayKm = Number(result.distanceMeters) / 1000;
+      const fee = calculateCustomerDeliveryFee(oneWayKm);
+      if (fee === null) {
+        deliveryQuote = null;
+        document.getElementById('deliveryFeeText').textContent = 'Not available';
+        setDeliveryQuoteStatus('This location is beyond our 10 km automatic delivery range. Please contact Café Hotspot for a delivery quote.', true);
+        updateDeliveryFeeDisplay();
+        return;
+      }
+      deliveryQuote = {
+        address,
+        googleMapsUrl: mapLink,
+        latitude: coordinates.latitude,
+        longitude: coordinates.longitude,
+        oneWayKm,
+        roundTripKm: oneWayKm * 2,
+        fee,
+        durationSeconds: Number(result.durationSeconds || 0)
+      };
+      const durationText = deliveryQuote.durationSeconds
+        ? ` • Approx. ${Math.max(1, Math.round(deliveryQuote.durationSeconds / 60))} min by road`
+        : '';
+      setDeliveryQuoteStatus(`Road distance: ${oneWayKm.toFixed(2)} km one-way${durationText}. Delivery fee calculated.`);
       updateDeliveryFeeDisplay();
-    });
-    toggle.addEventListener('click', () => {
-      const list = document.getElementById('cottageSuggestions');
-      if (list && !list.hidden) {
-        closeCottageSuggestions();
-      } else {
-        input.focus();
-        openCottageSuggestions('');
-      }
-    });
-    document.addEventListener('click', event => {
-      const picker = document.getElementById('cottagePicker');
-      const list = document.getElementById('cottageSuggestions');
-      if (picker && list && !picker.contains(event.target) && !list.contains(event.target)) {
-        closeCottageSuggestions();
-      }
-    });
-    loadCottageDestinations();
-  }
-
-  function calculateCustomerDeliveryFee(roundTripKm) {
-    const oneWayKm = Number(roundTripKm) / 2;
-    if (!Number.isFinite(oneWayKm) || oneWayKm <= 0) return null;
-    const slab = DELIVERY_FEE_SLABS.find(item => oneWayKm <= item.maxKm);
-    return slab ? slab.fee : null;
+    } catch (error) {
+      console.error('Delivery distance calculation failed:', error);
+      deliveryQuote = null;
+      setDeliveryQuoteStatus(error.message || 'Unable to calculate delivery fee. Please try again.', true);
+      updateDeliveryFeeDisplay();
+    } finally {
+      deliveryQuoteBusy = false;
+      if (button) { button.disabled = false; button.textContent = 'Calculate delivery fee'; }
+    }
   }
 
   function getDeliveryDetails() {
     const mode = document.getElementById('orderFulfilment')?.value || 'dinein';
     if (mode === 'dinein') return { mode: 'dinein', fee: 0, summary: 'Dine-in at Café Hotspot' };
     if (mode === 'pickup') return { mode: 'pickup', fee: 0, summary: 'Pickup at Café Hotspot' };
-    const cottage = getSelectedCottage();
-    if (!cottage) {
-      const typedCottage = document.getElementById('cottageSelect').value.trim();
-      return {
-        mode: 'delivery',
-        fee: 0,
-        invalid: typedCottage
-          ? 'Please choose a cottage from the suggested list so we can calculate the correct delivery charge.'
-          : 'Please type and select your cottage / destination from the suggested list.'
-      };
+
+    const address = document.getElementById('deliveryAddress')?.value.trim() || '';
+    const mapLink = document.getElementById('deliveryMapLink')?.value.trim() || '';
+    if (!address) return { mode: 'delivery', fee: 0, invalid: 'Please enter your full delivery address.' };
+    if (!mapLink) return { mode: 'delivery', fee: 0, invalid: 'Please share your Google Maps location pin.' };
+    if (!deliveryQuote) return { mode: 'delivery', fee: 0, invalid: 'Please calculate your delivery fee before placing the order.' };
+    if (deliveryQuote.address !== address || deliveryQuote.googleMapsUrl !== mapLink) {
+      return { mode: 'delivery', fee: 0, invalid: 'Your delivery address or location changed. Please calculate the delivery fee again.' };
     }
-    const room = document.getElementById('roomNumber').value.trim();
-    const instructions = document.getElementById('deliveryAddress').value.trim();
-    if (!room) return { mode: 'delivery', fee: 0, invalid: 'Please enter your room number.' };
-    if (!instructions) return { mode: 'delivery', fee: 0, invalid: 'Please enter the exact delivery location or instructions.' };
-    const fee = calculateCustomerDeliveryFee(cottage.roundTripKm);
-    if (fee === null) {
-      return { mode: 'delivery', fee: 0, invalid: 'This destination is beyond our automatic delivery range. Please contact Café Hotspot for a delivery quote.' };
-    }
+
     return {
       mode: 'delivery',
-      fee,
-      cottage: cottage.name,
-      room,
-      instructions,
-      googleMapsUrl: cottage.googleMapsUrl,
-      summary: `Delivery to ${cottage.name}, Room ${room}`
+      fee: deliveryQuote.fee,
+      address,
+      googleMapsUrl: mapLink,
+      latitude: deliveryQuote.latitude,
+      longitude: deliveryQuote.longitude,
+      oneWayKm: deliveryQuote.oneWayKm,
+      roundTripKm: deliveryQuote.roundTripKm,
+      summary: `Delivery to ${address}`
     };
   }
 
@@ -1176,15 +1178,26 @@
   }
 
   function updateDeliveryFeeDisplay() {
-    const cottage = getSelectedCottage();
-    const fee = cottage ? calculateCustomerDeliveryFee(cottage.roundTripKm) : 0;
-    const feeLabel = fee === null ? 'Quote' : '₹' + fee;
-    document.getElementById('deliveryFeeText').textContent = feeLabel;
-    document.getElementById('cartDeliveryFee').textContent = feeLabel;
+    const isDelivery = document.getElementById('orderFulfilment')?.value === 'delivery';
+    const fee = isDelivery && deliveryQuote ? deliveryQuote.fee : 0;
+    const feeLabel = isDelivery ? (deliveryQuote ? '₹' + fee : 'Not calculated') : '₹0';
+    const feeText = document.getElementById('deliveryFeeText');
+    if (feeText) feeText.textContent = feeLabel;
+    const cartFee = document.getElementById('cartDeliveryFee');
+    if (cartFee) cartFee.textContent = feeLabel;
     const feeRow = document.getElementById('cartDeliveryFeeRow');
-    if (feeRow) feeRow.style.display = document.getElementById('orderFulfilment').value === 'delivery' ? 'flex' : 'none';
+    if (feeRow) feeRow.style.display = isDelivery ? 'flex' : 'none';
     const totalEl = document.getElementById('cartTotal');
-    if (totalEl) totalEl.textContent = '₹' + (getGrandTotal() + (document.getElementById('orderFulfilment').value === 'delivery' ? fee : 0)).toFixed(2).replace(/\.00$/, '');
+    if (totalEl) totalEl.textContent = '₹' + (getGrandTotal() + fee).toFixed(2).replace(/\.00$/, '');
+  }
+
+  function setupDeliveryLocationFields() {
+    ['deliveryAddress', 'deliveryMapLink'].forEach(id => {
+      const field = document.getElementById(id);
+      if (!field) return;
+      field.addEventListener('input', invalidateDeliveryQuote);
+      field.addEventListener('change', invalidateDeliveryQuote);
+    });
   }
 
   function updateCartUI() {
@@ -1239,8 +1252,6 @@
       totalRow.style.display = 'flex';
       document.getElementById('cartSubtotal').textContent = '₹' + getTotalPrice().toFixed(2).replace(/\.00$/, '');
       document.getElementById('cartGst').textContent = '₹' + getGST().toFixed(2).replace(/\.00$/, '');
-      const deliveryNow = document.getElementById('orderFulfilment')?.value === 'delivery' ? (getSelectedCottage() ? calculateCustomerDeliveryFee(getSelectedCottage().roundTripKm) : 0) : 0;
-      document.getElementById('cartTotal').textContent = '₹' + (getGrandTotal() + deliveryNow).toFixed(2).replace(/\.00$/, '');
       updateDeliveryFeeDisplay();
     }
   }
@@ -1330,7 +1341,7 @@
     const deliveryFee = delivery.fee || 0;
     const total = getGrandTotal() + deliveryFee;
     const orderItemsText = delivery.mode === 'delivery'
-      ? `${itemsText}\n\nDELIVERY DETAILS\nCottage: ${delivery.cottage}\nRoom: ${delivery.room}\nInstructions: ${delivery.instructions}\nDelivery charge: ₹${deliveryFee}`
+      ? `${itemsText}\n\nDELIVERY DETAILS\nAddress: ${delivery.address}\nGoogle Maps pin: ${delivery.googleMapsUrl}\nRoad distance: ${delivery.oneWayKm.toFixed(2)} km one-way\nDelivery charge: ₹${deliveryFee}`
       : `${itemsText}\n\nOrder type: ${delivery.mode === 'dinein' ? 'Dine-in at Café Hotspot' : 'Pickup at Café Hotspot'}`;
 
     // Save to the cafe project's customer_orders table.
@@ -1338,9 +1349,12 @@
     const itemsPayload = {
       lines: entries.map(([id, item]) => ({ item_id: id, name: item.name, quantity: item.qty, unit_price: getEffectiveUnitPrice(item), line_total: item.qty * getEffectiveUnitPrice(item) })),
       order_type: delivery.mode,
-      cottage: delivery.mode === 'delivery' ? delivery.cottage : null,
-      room: delivery.mode === 'delivery' ? delivery.room : null,
-      instructions: delivery.mode === 'delivery' ? delivery.instructions : null,
+      delivery_address: delivery.mode === 'delivery' ? delivery.address : null,
+      delivery_latitude: delivery.mode === 'delivery' ? delivery.latitude : null,
+      delivery_longitude: delivery.mode === 'delivery' ? delivery.longitude : null,
+      delivery_one_way_km: delivery.mode === 'delivery' ? delivery.oneWayKm : null,
+      delivery_round_trip_km: delivery.mode === 'delivery' ? delivery.roundTripKm : null,
+      delivery_fee: delivery.mode === 'delivery' ? deliveryFee : 0,
       google_maps_url: delivery.mode === 'delivery' ? delivery.googleMapsUrl : null,
       subtotal,
       gst,
@@ -1380,7 +1394,7 @@
     if (successOverlay) successOverlay.style.display = 'flex';
   }
 
-  document.addEventListener('DOMContentLoaded', () => { setupAddButtons(); applyQrEntryMode(); refreshOrderingHoursUI(); setupCottagePicker(); loadDineInOnlyMode(); });
+  document.addEventListener('DOMContentLoaded', () => { setupAddButtons(); applyQrEntryMode(); refreshOrderingHoursUI(); setupDeliveryLocationFields(); loadDineInOnlyMode(); });
   setupAddButtons();
   applyQrEntryMode();
   refreshOrderingHoursUI();
