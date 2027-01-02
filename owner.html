@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Café Hotspot | Owner Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#120d09;--panel:#21170f;--panel2:#2b1d12;--gold:#f2c75c;--text:#fff7e9;--muted:#cbb99f;--line:#60472f;--green:#1d7548;--red:#873b32}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Arial,sans-serif}
+header{padding:16px 20px;background:#1b120c;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:800;letter-spacing:1px;color:var(--gold)}main{max-width:850px;margin:28px auto;padding:0 16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 8px 24px #0003}
+h1,h2{margin:0 0 10px}h1{font-size:25px}h2{font-size:20px;color:var(--gold)}p{margin:7px 0;color:var(--muted)}
+label{display:block;margin:12px 0 5px;color:var(--muted)}input:not([type=checkbox]){width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:#100b07;color:var(--text);font-size:16px}
+button{border:0;border-radius:9px;padding:12px 16px;background:var(--gold);color:#241609;font-weight:700;font-size:15px;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#59432e;color:white}.hidden{display:none!important}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.status{padding:5px 10px;border-radius:20px;background:#46351f;color:#ffe6a4;font-size:13px;font-weight:700}
+.status.on{background:#6c3028;color:#ffd0c9}.status.off{background:#174d32;color:#c2f5d1}
+.switch{position:relative;display:inline-block;width:62px;height:34px;flex:0 0 auto;margin:0}
+.switch input{opacity:0;width:0;height:0}.slider{position:absolute;inset:0;background:#65594b;border-radius:30px;cursor:pointer;transition:.2s}
+.slider:before{content:"";position:absolute;height:26px;width:26px;left:4px;top:4px;background:white;border-radius:50%;transition:.2s}
+.switch input:checked+.slider{background:var(--red)}.switch input:checked+.slider:before{transform:translateX(28px)}
+.notice{padding:12px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);margin-top:14px}
+.msg{min-height:22px;font-size:14px}.error{color:#ffaaa0}.ok{color:#a8edbd}.small{font-size:13px}.placeholder{opacity:.75}
+
+.delivery-card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px}
+.delivery-card h3{margin:0 0 8px;color:var(--gold);font-size:17px}
+.delivery-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin-top:10px}
+.delivery-metric{padding:8px;background:#170f0a;border-radius:7px;min-width:0}
+.delivery-metric span{display:block;color:var(--muted);font-size:12px}
+.delivery-metric strong{display:block;overflow-wrap:anywhere}
+.delivery-summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media(max-width:520px){.delivery-grid,.delivery-summary-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.panel{padding:16px}header{padding:13px 15px}}
+</style></head>
+<body>
+<header><div class="brand">CAFÉ HOTSPOT · OWNER</div><button id="logout" class="secondary hidden">Sign out</button></header>
+<main>
+<section id="loginPanel" class="panel">
+<h1>Owner sign in</h1><p>Sign in using your existing Café Hotspot owner account.</p>
+<label for="email">Email</label><input id="email" type="email" autocomplete="username">
+<label for="password">Password</label><input id="password" type="password" autocomplete="current-password">
+<p id="loginMsg" class="msg"></p><button id="loginBtn">Sign in</button>
+</section>
+<section id="dashboard" class="hidden">
+<div class="panel"><h1 id="welcome">Owner Dashboard</h1><p>Control ordering availability for Café Hotspot.</p></div>
+<div class="panel">
+<div class="row"><div><h2>Dine-in Only Mode</h2><p>When ON, new pickup and delivery orders are blocked. Dine-in orders remain available.</p></div>
+<label class="switch" aria-label="Dine-in Only Mode"><input id="dineInOnlyToggle" type="checkbox" disabled><span class="slider"></span></label></div>
+<div class="notice"><div class="row"><strong id="modeLabel">Checking current setting…</strong><span id="modeBadge" class="status">Loading</span></div>
+<p id="modeDescription" class="small">Existing accepted orders are not cancelled or changed.</p></div>
+<p id="settingMsg" class="msg" aria-live="polite"></p><button id="refreshBtn" class="secondary">Refresh setting</button>
+</div>
+<section class="panel" id="deliveryReportPanel">
+<h2>Delivery Management &amp; Finance</h2>
+<p>Owner-only delivery orders, distances and expense breakdown.</p>
+<div class="row" style="align-items:end">
+  <div style="flex:1;min-width:135px"><label for="deliveryFrom">From date</label><input id="deliveryFrom" type="date"></div>
+  <div style="flex:1;min-width:135px"><label for="deliveryTo">To date</label><input id="deliveryTo" type="date"></div>
+  <button id="deliveryLoadBtn" type="button">Load report</button>
+</div>
+<p id="deliveryMsg" class="msg" aria-live="polite">Loading delivery report…</p>
+<div id="deliverySummary" class="notice hidden"></div>
+<div id="deliveryOrders" aria-live="polite"></div>
+</section>
+<div class="panel placeholder"><h2>More owner tools</h2><p>Sales reports, purchase reports, staff reports and cottage management can be added after their database access is verified.</p></div>
+</section></main>
+<script>
+const SUPABASE_URL="https://yxjfzhpjzlbkrhxrecuc.supabase.co";
+const SUPABASE_KEY="sb_publishable_sqmiTtJKZT6V0ciDT8WVsg_NYfBWJ0Q";
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);let currentUser=null,busy=false;
+function isOwner(u){return String(u?.app_metadata?.role||"").toLowerCase()==="owner";}
+function showLogin(message=""){currentUser=null;$("loginPanel").classList.remove("hidden");$("dashboard").classList.add("hidden");$("logout").classList.add("hidden");$("loginMsg").textContent=message;}
+async function showDashboard(user){currentUser=user;$("loginPanel").classList.add("hidden");$("dashboard").classList.remove("hidden");$("logout").classList.remove("hidden");$("welcome").textContent="Welcome, "+(user.user_metadata?.full_name||user.user_metadata?.name||user.email||"Owner");await loadSetting();}
+async function handleSession(user){if(!user){showLogin();return;}if(!isOwner(user)){await db.auth.signOut();showLogin("This account does not have owner access.");return;}await showDashboard(user);}
+async function loadSetting(){
+ if(!currentUser||busy)return;$("dineInOnlyToggle").disabled=true;$("settingMsg").textContent="Loading setting…";
+ const {data,error}=await db.rpc("get_cafe_order_settings");
+ if(error){$("settingMsg").className="msg error";$("settingMsg").textContent="Could not load setting: "+error.message+". The owner RPC may not be created yet.";$("modeLabel").textContent="Setting unavailable";$("modeBadge").textContent="Error";return;}
+ const enabled=typeof data==="boolean"?data:data?.dine_in_only;
+ if(typeof enabled!=="boolean"){$("settingMsg").className="msg error";$("settingMsg").textContent="Unexpected response from get_cafe_order_settings.";return;}
+ $("dineInOnlyToggle").checked=enabled;$("modeLabel").textContent=enabled?"Dine-in orders only":"All order types enabled";$("modeBadge").textContent=enabled?"ON":"OFF";$("modeBadge").className="status "+(enabled?"on":"off");
+ $("modeDescription").textContent=enabled?"New pickup and delivery orders are blocked. Existing orders remain available to staff.":"Dine-in, pickup and delivery orders can be submitted, subject to normal ordering rules.";
+ $("settingMsg").className="msg ok";$("settingMsg").textContent="Setting loaded.";$("dineInOnlyToggle").disabled=false;
+}
+$("loginBtn").onclick=async()=>{$("loginBtn").disabled=true;$("loginMsg").textContent="Signing in…";const {data,error}=await db.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});$("loginBtn").disabled=false;if(error){$("loginMsg").textContent="Sign-in failed: "+error.message;return;}$("password").value="";await handleSession(data.user);};
+$("logout").onclick=async()=>{await db.auth.signOut();showLogin("Signed out.");};
+$("refreshBtn").onclick=loadSetting;
+$("dineInOnlyToggle").onchange=async()=>{if(!currentUser||busy)return;const desired=$("dineInOnlyToggle").checked;busy=true;$("dineInOnlyToggle").disabled=true;$("settingMsg").className="msg";$("settingMsg").textContent="Updating setting…";const {data,error}=await db.rpc("set_cafe_dine_in_only",{p_enabled:desired});busy=false;if(error||data===false||data?.success===false){$("settingMsg").className="msg error";$("settingMsg").textContent="Update failed: "+(error?.message||data?.message||"The setting was not changed.");await loadSetting();return;}await loadSetting();};
+function money(v){return "₹"+Number(v||0).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});}
+function metric(label,value){const box=document.createElement("div");box.className="delivery-metric";const l=document.createElement("span");l.textContent=label;const v=document.createElement("strong");v.textContent=value;box.append(l,v);return box;}
+function renderDeliveryReport(rows){
+ const summary=$("deliverySummary"),list=$("deliveryOrders");summary.replaceChildren();list.replaceChildren();
+ const totals=rows.reduce((a,r)=>{a.orders++;a.fees+=Number(r.customer_delivery_fee||0);a.incentives+=Number(r.staff_incentive||0);a.petrol+=Number(r.petrol_expense||0);a.maintenance+=Number(r.maintenance_expense||0);a.balance+=Number(r.cafe_balance||0);return a;},{orders:0,fees:0,incentives:0,petrol:0,maintenance:0,balance:0});
+ const grid=document.createElement("div");grid.className="delivery-summary-grid";
+ [["Delivery orders",String(totals.orders)],["Delivery fees",money(totals.fees)],["Staff incentives",money(totals.incentives)],["Petrol expense",money(totals.petrol)],["Maintenance",money(totals.maintenance)],["Café delivery balance",money(totals.balance)]].forEach(([a,b])=>grid.append(metric(a,b)));
+ summary.append(grid);summary.classList.remove("hidden");
+ if(!rows.length){const p=document.createElement("p");p.textContent="No delivery orders found for this date range.";list.append(p);return;}
+ rows.forEach(r=>{
+  const card=document.createElement("article");card.className="delivery-card";
+  const h=document.createElement("h3");h.textContent="Order "+(r.order_no||"—");card.append(h);
+  const when=document.createElement("p");when.textContent=new Date(r.created_at).toLocaleString("en-IN");card.append(when);
+  const customer=document.createElement("p");customer.textContent=(r.customer_name||"Customer")+" · "+(r.customer_phone||"No phone")+" · Status: "+(r.order_status||"—");card.append(customer);
+  const address=document.createElement("p");address.textContent="Address: "+(r.delivery_address||"Not recorded");card.append(address);
+  if(r.google_maps_url){const a=document.createElement("a");a.href=r.google_maps_url;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Open customer location in Google Maps";a.style.color="var(--gold)";card.append(a);}
+  const details=document.createElement("div");details.className="delivery-grid";
+  [["Order total",money(r.total_amount)],["One-way distance",Number(r.one_way_km||0).toFixed(2)+" km"],["Round-trip distance",Number(r.round_trip_km||0).toFixed(2)+" km"],["Customer delivery fee",money(r.customer_delivery_fee)],["Staff incentive",money(r.staff_incentive)],["Petrol expense",money(r.petrol_expense)],["Maintenance expense",money(r.maintenance_expense)],["Café delivery balance",money(r.cafe_balance)]].forEach(([a,b])=>details.append(metric(a,b)));
+  card.append(details);list.append(card);
+ });
+}
+async function loadDeliveryReport(){
+ if(!currentUser||!isOwner(currentUser))return;
+ const btn=$("deliveryLoadBtn"),msg=$("deliveryMsg");btn.disabled=true;msg.className="msg";msg.textContent="Loading delivery report…";
+ const from=$("deliveryFrom").value||null,to=$("deliveryTo").value||null;
+ if(from&&to&&from>to){msg.className="msg error";msg.textContent="From date cannot be later than To date.";btn.disabled=false;return;}
+ const {data,error}=await db.rpc("get_owner_delivery_report",{p_from_date:from,p_to_date:to});btn.disabled=false;
+ if(error){msg.className="msg error";msg.textContent="Could not load delivery report: "+error.message;return;}
+ renderDeliveryReport(Array.isArray(data)?data:[]);msg.className="msg ok";msg.textContent="Loaded "+(data?.length||0)+" delivery order(s).";
+}
+$("deliveryLoadBtn").onclick=loadDeliveryReport;
+async function showDashboard(user){currentUser=user;$("loginPanel").classList.add("hidden");$("dashboard").classList.remove("hidden");$("logout").classList.remove("hidden");$("welcome").textContent="Welcome, "+(user.user_metadata?.full_name||user.user_metadata?.name||user.email||"Owner");await loadSetting();await loadDeliveryReport();}
+db.auth.getSession().then(({data,error})=>{if(error){showLogin("Session check failed: "+error.message);return;}handleSession(data.session?.user||null);});
+db.auth.onAuthStateChange((_event,session)=>{if(!session?.user)showLogin();});
+</script></body></html>
